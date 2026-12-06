@@ -1,0 +1,1948 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+    <meta name="description" content="VR 全景霓虹 3D 保齡球遊戲，支援手機陀螺儀、雙眼 VR 與離線遊玩。">
+    <meta name="theme-color" content="#070913">
+    <meta name="color-scheme" content="dark">
+    <meta name="application-name" content="霓虹保齡球">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="霓虹保齡球">
+    <meta name="format-detection" content="telephone=no">
+    <link rel="manifest" href="manifest.json">
+    <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
+    <link rel="icon" type="image/png" sizes="16x16" href="icons/favicon-16.png">
+    <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+    <title>Neon VR 3D 保齡球館</title>
+    <!-- 引入 Tailwind CSS 進行現代化響應式 UI 佈局 -->
+    <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+    <!-- 引入 Three.js (r128) 與 Cannon.js (0.6.2) 進行 3D 渲染與物理剛體模擬 -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/cannon.js/0.6.2/cannon.min.js"></script>
+    <!-- 引入 Tone.js 進行純程式合成音效（無外部音檔依賴） -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;700;900&family=Orbitron:wght@600;900&display=swap">
+    <style>
+        
+        * {
+            box-sizing: border-box;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #070913;
+            font-family: 'Noto Sans TC', sans-serif;
+            color: #f8fafc;
+        }
+
+        .font-orbitron {
+            font-family: 'Orbitron', sans-serif;
+        }
+
+        #canvas-container {
+            position: fixed;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 1;
+            touch-action: none;
+        }
+
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+
+        /* 玻璃擬態與霓虹發光樣式 */
+        .glass-panel {
+            background: rgba(15, 23, 42, 0.72);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(56, 189, 248, 0.25);
+            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
+        }
+
+        .neon-text-cyan {
+            text-shadow: 0 0 10px rgba(34, 211, 238, 0.8), 0 0 20px rgba(34, 211, 238, 0.4);
+        }
+
+        .neon-text-pink {
+            text-shadow: 0 0 10px rgba(244, 114, 182, 0.8), 0 0 20px rgba(244, 114, 182, 0.4);
+        }
+
+        /* 遊戲操作按鈕特效 */
+        .btn-game {
+            background: linear-gradient(135deg, #0284c7 0%, #2563eb 100%);
+            border: 1px solid rgba(125, 211, 252, 0.5);
+            box-shadow: 0 4px 15px rgba(2, 132, 199, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.3);
+            transition: all 0.18s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+
+        .btn-game:hover:not(:disabled) {
+            transform: translateY(-2px);
+            box-shadow: 0 6px 22px rgba(56, 189, 248, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.4);
+            filter: brightness(1.1);
+        }
+
+        .btn-game:active:not(:disabled) {
+            transform: translateY(1px);
+        }
+
+        .btn-game:disabled {
+            opacity: 0.45;
+            cursor: not-allowed;
+        }
+
+        .btn-vr-active {
+            background: linear-gradient(135deg, #db2777 0%, #9333ea 100%);
+            border-color: rgba(244, 114, 182, 0.7);
+            box-shadow: 0 0 20px rgba(219, 39, 119, 0.6);
+        }
+
+        /* 蓄力條動畫 */
+        @keyframes pulseGlow {
+            0%, 100% { opacity: 0.85; }
+            50% { opacity: 1; }
+        }
+        .power-glow {
+            animation: pulseGlow 1.2s infinite;
+        }
+
+        /* 提示訊息彈出動畫 */
+        @keyframes bannerPop {
+            0% { transform: scale(0.6) translateY(20px); opacity: 0; }
+            20% { transform: scale(1.08) translateY(0); opacity: 1; }
+            80% { transform: scale(1) translateY(0); opacity: 1; }
+            100% { transform: scale(0.95) translateY(-15px); opacity: 0; }
+        }
+        .animate-banner {
+            animation: bannerPop 2.4s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+        }
+
+        /* ===================== RWD / PWA 強化 ===================== */
+        html { -webkit-text-size-adjust: 100%; }
+        body, html {
+            height: 100vh;
+            height: 100dvh;               /* 手機網址列伸縮時維持正確高度 */
+            overscroll-behavior: none;    /* 避免下拉重新整理 / 橡皮筋捲動 */
+            -webkit-tap-highlight-color: transparent;
+            -webkit-touch-callout: none;
+            touch-action: manipulation;
+        }
+        button, input[type="range"] { touch-action: manipulation; }
+        button { -webkit-appearance: none; appearance: none; }
+
+        /* 瀏海 / 圓角 / 手勢列安全區域 */
+        header.app-header {
+            padding-top: max(0.75rem, env(safe-area-inset-top));
+            padding-left: max(0.75rem, env(safe-area-inset-left));
+            padding-right: max(0.75rem, env(safe-area-inset-right));
+        }
+        footer.app-footer {
+            padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+            padding-left: max(0.75rem, env(safe-area-inset-left));
+            padding-right: max(0.75rem, env(safe-area-inset-right));
+        }
+        @media (min-width: 640px) {
+            header.app-header { padding-top: max(1rem, env(safe-area-inset-top)); }
+            footer.app-footer { padding-bottom: max(1.25rem, env(safe-area-inset-bottom)); }
+        }
+
+        /* 觸控裝置：確保按鈕至少 44px，好點擊 */
+        @media (pointer: coarse) {
+            footer button, header button { min-height: 44px; }
+            input[type="range"] { height: 28px; }
+        }
+
+        /* 窄螢幕手機 (<380px) */
+        @media (max-width: 379px) {
+            #total-score { font-size: 1.1rem; }
+            #frame-badge { display: none; }
+            footer .btn-game { padding-left: 1rem; padding-right: 1rem; font-size: 0.8rem; }
+        }
+
+        /* 橫向手機 (矮螢幕)：把 HUD 壓縮，把畫面留給球道 */
+        @media (max-height: 520px) and (orientation: landscape) {
+            header.app-header { padding-top: max(0.4rem, env(safe-area-inset-top)); gap: 0.25rem; }
+            footer.app-footer { padding-bottom: max(0.4rem, env(safe-area-inset-bottom)); }
+            header .brand-sub { display: none; }
+            header h1 { font-size: 0.85rem; }
+            #scoreboard-strip { max-width: 22rem; gap: 0.25rem; }
+            #scoreboard-strip .sb-head { display: none; }
+            #scoreboard-strip .grid { height: 1.25rem; }
+            #scoreboard-strip .py-1 { height: 1.4rem; padding: 0; font-size: 0.75rem; }
+            footer .max-w-2xl { max-width: min(56rem, 100%); gap: 0.4rem; }
+            #aim-controls { padding: 0.35rem 0.5rem; gap: 0.25rem; }
+            #aim-controls > div:first-child { display: none; }
+            #aim-controls .grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.35rem; }
+            #aim-controls .grid > div { grid-column: span 1 !important; padding: 0.15rem 0.5rem; }
+            footer .flex.flex-wrap > button { padding-top: 0.35rem; padding-bottom: 0.35rem; }
+            #btn-throw { padding-top: 0.5rem; padding-bottom: 0.5rem; font-size: 0.85rem; }
+            #pwa-toast { top: calc(env(safe-area-inset-top, 0px) + 3.5rem) !important; }
+        }
+
+        /* 平板 / 桌機：放大文字與面板，讓畫面不顯得空 */
+        @media (min-width: 1024px) {
+            header .max-w-6xl, #scoreboard-strip { max-width: 72rem; }
+            #scoreboard-strip { max-width: 40rem; }
+            footer .max-w-2xl { max-width: 44rem; }
+        }
+        @media (min-width: 1536px) {
+            html { font-size: 18px; }
+        }
+
+        /* PWA 安裝 / 更新提示 */
+        #pwa-toast { top: calc(env(safe-area-inset-top, 0px) + 8.75rem); max-width: calc(100vw - 1.5rem); }
+        @keyframes toastIn { from { opacity: 0; transform: translate(-50%, -10px); } to { opacity: 1; transform: translate(-50%, 0); } }
+        #pwa-toast:not(.hidden) { animation: toastIn 0.25s ease-out; }
+
+        /* 以 PWA 獨立視窗開啟時 */
+        @media (display-mode: standalone) {
+            #btn-install { display: none !important; }
+        }
+        @media (prefers-reduced-motion: reduce) {
+            .power-glow, .animate-ping { animation: none !important; }
+        }
+    </style>
+</head>
+<body>
+
+    <!-- 3D 畫布容器 -->
+    <div id="canvas-container"></div>
+
+    <!-- HUD 頂部資訊與 VR 模式控制列 -->
+    <header class="app-header fixed top-0 left-0 right-0 z-20 p-3 sm:p-4 pointer-events-none flex flex-col gap-2">
+        <div class="max-w-6xl mx-auto w-full flex flex-wrap items-center justify-between gap-2">
+            <!-- 品牌與計分摘要 -->
+            <div class="glass-panel rounded-2xl px-4 py-2.5 flex items-center gap-4 pointer-events-auto">
+                <div>
+                    <div class="brand-sub text-[11px] uppercase tracking-widest text-cyan-400 font-bold">VR PANORAMA BOWLING</div>
+                    <h1 class="text-base sm:text-lg font-black tracking-wide text-white flex items-center gap-2">
+                        <span>霓虹全景保齡球</span>
+                        <span id="frame-badge" class="text-xs bg-cyan-500/20 text-cyan-300 border border-cyan-400/40 px-2 py-0.5 rounded-full font-orbitron">第 1 / 5 局</span>
+                    </h1>
+                </div>
+                <div class="h-8 w-px bg-slate-700"></div>
+                <div class="text-right">
+                    <div class="text-[11px] text-slate-400">總積分</div>
+                    <div id="total-score" class="text-xl sm:text-2xl font-black font-orbitron text-cyan-300 neon-text-cyan">0</div>
+                </div>
+            </div>
+
+            <!-- VR 全景視角控制按鈕組 -->
+            <div class="flex flex-wrap items-center gap-2 pointer-events-auto">
+                <button id="btn-install" class="hidden glass-panel hover:bg-slate-800/80 text-xs sm:text-sm font-bold px-3 py-2.5 rounded-xl flex items-center gap-1.5 transition cursor-pointer text-amber-300" title="安裝成 App，可離線遊玩">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v12m0 0l-4-4m4 4l4-4M5 20h14"/></svg>
+                    <span>安裝 App</span>
+                </button>
+
+                <button id="btn-gyro" class="glass-panel hover:bg-slate-800/80 text-xs sm:text-sm font-bold px-3 py-2.5 rounded-xl flex items-center gap-1.5 transition cursor-pointer" title="開啟手機陀螺儀 360° 體感轉頭">
+                    <svg class="w-4 h-4 text-cyan-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z"/></svg>
+                    <span id="gyro-label">體感視角</span>
+                </button>
+
+                <button id="btn-stereo-vr" class="glass-panel hover:bg-slate-800/80 text-xs sm:text-sm font-bold px-3 py-2.5 rounded-xl flex items-center gap-1.5 transition cursor-pointer" title="切換雙眼立體分屏 VR 眼鏡模式 / WebXR">
+                    <svg class="w-4 h-4 text-pink-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/></svg>
+                    <span id="vr-label">VR 雙眼視角</span>
+                </button>
+
+                <button id="btn-reset-view" class="glass-panel hover:bg-slate-800/80 text-xs sm:text-sm font-bold px-3 py-2.5 rounded-xl flex items-center gap-1.5 transition cursor-pointer" title="將 VR 視角回正至球道中央">
+                    <svg class="w-4 h-4 text-emerald-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
+                    <span class="hidden sm:inline">回正視角</span>
+                </button>
+            </div>
+        </div>
+
+        <!-- 迷你計分板 (5 局制) -->
+        <div id="scoreboard-strip" class="max-w-xl mx-auto w-full grid grid-cols-5 gap-1.5 pointer-events-auto">
+            <!-- 由 JS 動態渲染每一局的格位 -->
+        </div>
+    </header>
+
+    <!-- 中央事件橫幅 (STRIKE / SPARE / 提示訊息) -->
+    <div id="event-banner-container" class="fixed inset-0 z-30 pointer-events-none flex items-center justify-center p-4">
+        <div id="event-banner" class="hidden text-center">
+            <div id="event-title" class="text-5xl sm:text-7xl font-black font-orbitron tracking-wider text-cyan-300 neon-text-cyan">STRIKE!</div>
+            <div id="event-subtitle" class="text-base sm:text-xl font-bold text-pink-300 mt-1">全倒！太神啦！</div>
+        </div>
+    </div>
+
+    <!-- 雙眼 VR 模式下的中央準星提示 -->
+    <div id="vr-reticle" class="hidden fixed inset-0 z-20 pointer-events-none flex items-center justify-center">
+        <div class="w-3 h-3 rounded-full border-2 border-cyan-400/80 bg-cyan-300/30"></div>
+    </div>
+
+    <!-- 底部操作控制面板 (按鈕位於畫布外緣底部置中，具備充足間距) -->
+    <footer class="app-footer fixed bottom-0 left-0 right-0 z-20 p-3 sm:p-5 pointer-events-none">
+        <div class="max-w-2xl mx-auto w-full flex flex-col items-center gap-3">
+            
+            <!-- 站位微調與瞄準輔助資訊列 -->
+            <div id="aim-controls" class="glass-panel rounded-2xl p-3 w-full pointer-events-auto flex flex-col gap-2.5">
+                <div class="flex items-center justify-between text-xs text-slate-300 px-1">
+                    <span class="flex items-center gap-1.5">
+                        <span class="inline-block w-2 h-2 rounded-full bg-cyan-400 animate-ping"></span>
+                        <span>拖曳畫面可 <strong class="text-cyan-300">360° 全景環顧</strong> 球館</span>
+                    </span>
+                    <span id="ball-status-text" class="font-bold text-amber-300">準備投球 (第 1 球)</span>
+                </div>
+
+                <!-- 站位左右移動與力道指示條 -->
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
+                    <!-- 左右移動站位滑桿 -->
+                    <div class="flex items-center gap-2 bg-slate-900/70 px-3 py-2 rounded-xl border border-slate-700/70">
+                        <span class="text-xs text-slate-400 whitespace-nowrap">站位</span>
+                        <input id="pos-slider" type="range" min="-0.85" max="0.85" step="0.02" value="0" class="w-full accent-cyan-400 cursor-pointer">
+                        <span id="pos-val" class="text-xs font-orbitron text-cyan-300 w-10 text-right">0.0</span>
+                    </div>
+
+                    <!-- 瞄準箭頭角度滑桿 -->
+                    <div class="flex items-center gap-2 bg-slate-900/70 px-3 py-2 rounded-xl border border-slate-700/70">
+                        <span class="text-xs text-slate-400 whitespace-nowrap">箭頭</span>
+                        <input id="aim-slider" type="range" min="-0.28" max="0.28" step="0.01" value="0" class="w-full accent-emerald-400 cursor-pointer">
+                        <span id="aim-val" class="text-xs font-orbitron text-emerald-300 w-10 text-right">0°</span>
+                    </div>
+
+                    <!-- 投球力道顯示條 -->
+                    <div class="sm:col-span-2 flex items-center gap-2 bg-slate-900/70 px-3 py-2 rounded-xl border border-slate-700/70">
+                        <span class="text-xs text-slate-400 whitespace-nowrap">力道</span>
+                        <div class="w-full h-3 bg-slate-800 rounded-full overflow-hidden p-0.5">
+                            <div id="power-bar" class="h-full w-0 rounded-full bg-gradient-to-r from-cyan-400 via-blue-500 to-pink-500 transition-all duration-75 power-glow"></div>
+                        </div>
+                        <span id="power-val" class="text-xs font-orbitron text-pink-300 w-10 text-right">0%</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 主要互動按鈕列 -->
+            <div class="flex flex-wrap items-center justify-center gap-2 sm:gap-3 pointer-events-auto">
+                <button id="btn-move-left" class="glass-panel hover:bg-slate-800 active:scale-95 px-3.5 py-3 rounded-2xl font-bold text-xs sm:text-sm flex items-center gap-1 cursor-pointer">
+                    <span>◀ 左移</span>
+                </button>
+
+                <button id="btn-aim-left" class="glass-panel hover:bg-slate-800 active:scale-95 px-3 py-3 rounded-2xl font-bold text-xs sm:text-sm text-emerald-300 flex items-center gap-1 cursor-pointer" title="向左調整瞄準箭頭">
+                    <span>↖ 箭頭</span>
+                </button>
+
+                <button id="btn-throw" class="btn-game px-6 py-3.5 rounded-2xl font-black text-sm sm:text-lg tracking-wider text-white flex items-center gap-2 cursor-pointer">
+                    <span>🎳 按住蓄力 / 放開投球</span>
+                </button>
+
+                <button id="btn-aim-right" class="glass-panel hover:bg-slate-800 active:scale-95 px-3 py-3 rounded-2xl font-bold text-xs sm:text-sm text-emerald-300 flex items-center gap-1 cursor-pointer" title="向右調整瞄準箭頭">
+                    <span>箭頭 ↗</span>
+                </button>
+
+                <button id="btn-move-right" class="glass-panel hover:bg-slate-800 active:scale-95 px-3.5 py-3 rounded-2xl font-bold text-xs sm:text-sm flex items-center gap-1 cursor-pointer">
+                    <span>右移 ▶</span>
+                </button>
+
+                <button id="btn-new-game" class="glass-panel hover:bg-slate-800 active:scale-95 px-3.5 py-3 rounded-2xl font-bold text-xs sm:text-sm text-slate-300 cursor-pointer">
+                    重新開局
+                </button>
+            </div>
+        </div>
+    </footer>
+
+    <!-- PWA 狀態提示 (離線 / 有新版本 / iOS 安裝教學) -->
+    <div id="pwa-toast" role="status" aria-live="polite" class="hidden fixed left-1/2 -translate-x-1/2 z-50 glass-panel rounded-2xl px-4 py-2.5 text-xs sm:text-sm font-bold items-center gap-3 pointer-events-auto">
+        <span id="pwa-toast-msg"></span>
+        <button id="pwa-toast-action" class="hidden btn-game px-3 py-1.5 rounded-lg text-xs text-white cursor-pointer whitespace-nowrap"></button>
+        <button id="pwa-toast-close" class="text-slate-400 hover:text-white cursor-pointer px-1" aria-label="關閉">✕</button>
+    </div>
+
+    <!-- 遊戲結束總結彈窗 (取代 alert) -->
+    <div id="gameover-modal" class="hidden fixed inset-0 z-40 bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4">
+        <div class="glass-panel rounded-3xl p-6 sm:p-8 max-w-md w-full text-center border-2 border-cyan-400/50">
+            <div class="text-xs font-orbitron tracking-widest text-pink-400 uppercase mb-1">GAME COMPLETED</div>
+            <h2 class="text-3xl font-black text-white mb-2">比賽結束！</h2>
+            <p class="text-slate-300 text-sm mb-6">你在 VR 全景霓虹保齡球館完成了所有局數</p>
+            
+            <div class="bg-slate-900/90 rounded-2xl p-4 mb-6 border border-slate-700">
+                <div class="text-xs text-slate-400 mb-1">最終總得分</div>
+                <div id="final-score-display" class="text-5xl font-black font-orbitron text-cyan-300 neon-text-cyan">0</div>
+                <div id="final-rank-text" class="text-sm font-bold text-amber-300 mt-2">保齡球新星</div>
+            </div>
+
+            <button id="btn-modal-restart" class="btn-game w-full py-3.5 rounded-2xl font-black text-lg text-white cursor-pointer">
+                再玩一局
+            </button>
+        </div>
+    </div>
+
+    <script>
+        /**
+         * ============================================================================
+         * 霓虹 VR 3D 全景保齡球小遊戲 (Three.js + Cannon.js + Tone.js)
+         * 架構說明：
+         * 1. VR 全景視角系統：
+         *    - 支援 360° 環景穹頂穹蒼材質 (動態 Canvas 生成星雲、霓虹網格與全息計分環)
+         *    - 支援滑鼠/觸控自由轉頭 (Yaw / Pitch)、手機陀螺儀 (DeviceOrientation)
+         *    - 支援「雙眼立體分屏 VR 模式 (StereoEffect)」與原生 WebXR 偵測
+         * 2. 物理模擬系統 (Cannon.js)：
+         *    - 球道摩擦、兩側球溝 (Gutters)、10 支標準三角形排列球瓶、保齡球剛體碰撞
+         * 3. 遊戲規則與計分：
+         *    - 5 局制標準保齡球計分邏輯 (支援 Strike 全倒加分、Spare 補中加分)
+         * ============================================================================
+         */
+
+        // --- 全域變數與狀態管理 ---
+        let scene, camera, renderer;
+        let world; // Cannon.js 物理世界
+        let ballMesh, ballBody;
+        let pins = []; // 儲存 { mesh, body, initPos, isDown }
+        let aimArrowGroup;
+        let panoramaDome;
+        let neonRings = [];
+        let starParticles = []; // 儲存撞擊噴出的 3D 星星粒子
+        let starGeometryCache = null;
+
+        // VR 與攝影機視角狀態
+        const cameraState = {
+            yaw: 0,
+            pitch: -0.06,
+            targetYaw: 0,
+            targetPitch: -0.06,
+            isDragging: false,
+            prevX: 0,
+            prevY: 0,
+            stereoVR: false,
+            gyroEnabled: false,
+            gyroBaseAlpha: null,
+            followBall: false,
+            basePos: new THREE.Vector3(0, 1.55, 8.6)
+        };
+
+        // 遊戲邏輯狀態
+        const gameState = {
+            totalFrames: 5,
+            currentFrame: 1,
+            rollInFrame: 1,       // 1 或 2
+            ballThrown: false,
+            isCharging: false,
+            power: 0,             // 0 ~ 100
+            chargeDir: 1,
+            ballX: 0,             // 投球水平站位 (-0.85 ~ 0.85)
+            aimAngle: 0,          // 瞄準箭頭偏轉角度 (-0.28 ~ 0.28 弧度)
+            throwTimer: 0,
+            settleTimer: 0,
+            frames: [],           // 每局紀錄: { rolls: [], score: null, symbol: [] }
+            soundReady: false
+        };
+
+        // 球道與物理常數
+        const LANE_WIDTH = 2.1;
+        const LANE_LENGTH = 18.0;
+        const GUTTER_WIDTH = 0.38;
+        const BALL_RADIUS = 0.22;
+        const PIN_HEIGHT = 0.72;
+        const PIN_RADIUS = 0.11;
+        const HEAD_PIN_Z = -7.6;
+
+        // --- Tone.js 音效合成器 ---
+        let synthHit, synthChime, noiseRoll;
+        function initAudio() {
+            if (gameState.soundReady) return;
+            try {
+                Tone.start();
+                synthHit = new Tone.MembraneSynth({
+                    pitchDecay: 0.03,
+                    octaves: 3,
+                    envelope: { attack: 0.002, decay: 0.18, sustain: 0 }
+                }).toDestination();
+                synthHit.volume.value = -8;
+
+                synthChime = new Tone.PolySynth(Tone.Synth, {
+                    oscillator: { type: 'triangle' },
+                    envelope: { attack: 0.01, decay: 0.4, sustain: 0.1, release: 0.6 }
+                }).toDestination();
+                synthChime.volume.value = -10;
+
+                noiseRoll = new Tone.NoiseSynth({
+                    noise: { type: 'brown' },
+                    envelope: { attack: 0.1, decay: 1.2, sustain: 0.1, release: 0.4 }
+                }).toDestination();
+                noiseRoll.volume.value = -20;
+
+                gameState.soundReady = true;
+            } catch (e) {
+                console.warn('音效初始化略過:', e);
+            }
+        }
+
+        /**
+         * 建立五角星 3D 擠出幾何體快取，供球瓶撞擊特效重複使用
+         */
+        function getStarGeometry() {
+            if (starGeometryCache) return starGeometryCache;
+            const shape = new THREE.Shape();
+            const spikes = 5;
+            const outerRadius = 0.11;
+            const innerRadius = 0.048;
+
+            for (let i = 0; i < spikes * 2; i++) {
+                const r = i % 2 === 0 ? outerRadius : innerRadius;
+                const angle = (i * Math.PI) / spikes - Math.PI / 2;
+                const x = Math.cos(angle) * r;
+                const y = Math.sin(angle) * r;
+                if (i === 0) shape.moveTo(x, y);
+                else shape.lineTo(x, y);
+            }
+            shape.closePath();
+
+            starGeometryCache = new THREE.ExtrudeGeometry(shape, {
+                depth: 0.025,
+                bevelEnabled: true,
+                bevelThickness: 0.008,
+                bevelSize: 0.008,
+                bevelSegments: 2
+            });
+            starGeometryCache.center();
+            return starGeometryCache;
+        }
+
+        /**
+         * 在指定 3D 座標噴出霓虹發光星星粒子
+         */
+        function spawnStarBurst(originPos, count = 12) {
+            const starGeo = getStarGeometry();
+            const starColors = [0xfacc15, 0x38bdf8, 0xf472b6, 0x34d399, 0xfef08a];
+
+            for (let i = 0; i < count; i++) {
+                const color = starColors[Math.floor(Math.random() * starColors.length)];
+                const mat = new THREE.MeshBasicMaterial({
+                    color: color,
+                    transparent: true,
+                    opacity: 1
+                });
+                const starMesh = new THREE.Mesh(starGeo, mat);
+                starMesh.position.set(
+                    originPos.x + (Math.random() - 0.5) * 0.15,
+                    originPos.y + 0.35 + Math.random() * 0.25,
+                    originPos.z + (Math.random() - 0.5) * 0.15
+                );
+                const s = 0.65 + Math.random() * 0.75;
+                starMesh.scale.set(s, s, s);
+                scene.add(starMesh);
+
+                // 隨機向四周與上方彈射的速度向量
+                const angle = Math.random() * Math.PI * 2;
+                const speed = 1.4 + Math.random() * 2.8;
+                starParticles.push({
+                    mesh: starMesh,
+                    vel: new THREE.Vector3(
+                        Math.cos(angle) * speed,
+                        2.4 + Math.random() * 2.6,
+                        Math.sin(angle) * speed
+                    ),
+                    rotSpeed: new THREE.Vector3(
+                        (Math.random() - 0.5) * 10,
+                        (Math.random() - 0.5) * 10,
+                        (Math.random() - 0.5) * 10
+                    ),
+                    life: 1.0,
+                    decay: 0.85 + Math.random() * 0.45
+                });
+            }
+        }
+
+        function playPinHitSound(intensity = 1) {
+            if (!gameState.soundReady) return;
+            try {
+                const freq = 140 + Math.random() * 90 * Math.min(intensity, 2);
+                synthHit.triggerAttackRelease(freq, '16n');
+            } catch (e) {}
+        }
+
+        function playCelebrationSound(type) {
+            if (!gameState.soundReady) return;
+            try {
+                if (type === 'STRIKE') {
+                    synthChime.triggerAttackRelease(['C5', 'E5', 'G5', 'B5', 'C6'], '8n');
+                } else if (type === 'SPARE') {
+                    synthChime.triggerAttackRelease(['D5', 'F#5', 'A5', 'D6'], '8n');
+                }
+            } catch (e) {}
+        }
+
+        // --- 初始化 Three.js 場景與 VR 全景環境 ---
+        function initThreeScene() {
+            const container = document.getElementById('canvas-container');
+
+            scene = new THREE.Scene();
+            scene.fog = new THREE.FogExp2(0x070913, 0.014);
+
+            // 廣角 80 度 FOV 更適合 VR 全景沉浸感
+            camera = new THREE.PerspectiveCamera(80, window.innerWidth / window.innerHeight, 0.1, 250);
+            camera.position.copy(cameraState.basePos);
+            camera.rotation.order = 'YXZ'; // VR 頭部轉動標準順序 (先偏航 Yaw 再俯仰 Pitch)
+
+            renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            renderer.shadowMap.enabled = true;
+            renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+            renderer.toneMapping = THREE.ACESFilmicToneMapping;
+            renderer.toneMappingExposure = 1.15;
+
+            // 支援原生 WebXR (若瀏覽器與裝置支援)
+            if (navigator.xr) {
+                renderer.xr.enabled = true;
+            }
+
+            container.appendChild(renderer.domElement);
+
+            // 建立 360° 全景VR 穹頂
+            createVRPanoramaDome();
+
+            // 燈光系統
+            setupLights();
+
+            // 建立保齡球館建築與球道
+            buildBowlingAlley();
+
+            // 建立瞄準方向指示線
+            createAimIndicator();
+        }
+
+        /**
+         * 使用程序化 Canvas 紋理繪製 360° VR 全景賽博保齡球館穹蒼
+         */
+        function createVRPanoramaDome() {
+            const canvas = document.createElement('canvas');
+            canvas.width = 2048;
+            canvas.height = 1024;
+            const ctx = canvas.getContext('2d');
+
+            // 深邃宇宙紫藍漸層背景
+            const grad = ctx.createLinearGradient(0, 0, 0, canvas.height);
+            grad.addColorStop(0.0, '#03050c');
+            grad.addColorStop(0.35, '#0b1026');
+            grad.addColorStop(0.5, '#17153b');
+            grad.addColorStop(0.65, '#090d1e');
+            grad.addColorStop(1.0, '#020308');
+            ctx.fillStyle = grad;
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // 繪製全景星點與霓虹光斑
+            for (let i = 0; i < 450; i++) {
+                const x = Math.random() * canvas.width;
+                const y = Math.random() * canvas.height * 0.7;
+                const r = Math.random() * 2.2;
+                ctx.fillStyle = i % 5 === 0 ? 'rgba(56, 189, 248, 0.85)' :
+                                i % 7 === 0 ? 'rgba(244, 114, 182, 0.85)' : 'rgba(255, 255, 255, 0.65)';
+                ctx.beginPath();
+                ctx.arc(x, y, r, 0, Math.PI * 2);
+                ctx.fill();
+            }
+
+            // 繪製全景 360° 建築網格線條
+            ctx.strokeStyle = 'rgba(34, 211, 238, 0.14)';
+            ctx.lineWidth = 2;
+            for (let x = 0; x <= canvas.width; x += 64) {
+                ctx.beginPath();
+                ctx.moveTo(x, 0);
+                ctx.lineTo(x, canvas.height);
+                ctx.stroke();
+            }
+            for (let y = 0; y <= canvas.height; y += 64) {
+                ctx.beginPath();
+                ctx.moveTo(0, y);
+                ctx.lineTo(canvas.width, y);
+                ctx.stroke();
+            }
+
+            // 地平線霓虹光帶
+            const horizonGrad = ctx.createLinearGradient(0, 480, 0, 544);
+            horizonGrad.addColorStop(0, 'rgba(244, 114, 182, 0)');
+            horizonGrad.addColorStop(0.5, 'rgba(34, 211, 238, 0.45)');
+            horizonGrad.addColorStop(1, 'rgba(244, 114, 182, 0)');
+            ctx.fillStyle = horizonGrad;
+            ctx.fillRect(0, 480, canvas.width, 64);
+
+            const tex = new THREE.CanvasTexture(canvas);
+            const domeGeo = new THREE.SphereGeometry(110, 48, 32);
+            // 將球體反轉貼圖朝內，形成 VR 360° 全景包裹空間
+            domeGeo.scale(-1, 1, 1);
+            const domeMat = new THREE.MeshBasicMaterial({ map: tex });
+            panoramaDome = new THREE.Mesh(domeGeo, domeMat);
+            scene.add(panoramaDome);
+
+            // 加入環繞全場的漂浮霓虹光環，強化 VR 轉頭時的空間深度感
+            const ringColors = [0x22d3ee, 0xf472b6, 0x818cf8];
+            for (let i = 0; i < 3; i++) {
+                const torusGeo = new THREE.TorusGeometry(28 + i * 7, 0.08, 12, 96);
+                const torusMat = new THREE.MeshBasicMaterial({
+                    color: ringColors[i],
+                    transparent: true,
+                    opacity: 0.35
+                });
+                const ring = new THREE.Mesh(torusGeo, torusMat);
+                ring.rotation.x = Math.PI / 2 + (i - 1) * 0.18;
+                ring.rotation.y = i * 0.4;
+                ring.position.y = 6 + i * 3;
+                scene.add(ring);
+                neonRings.push(ring);
+            }
+        }
+
+        function setupLights() {
+            const ambient = new THREE.AmbientLight(0x94a3b8, 0.65);
+            scene.add(ambient);
+
+            // 主投射光 (照亮球道與球瓶並產生陰影)
+            const dirLight = new THREE.DirectionalLight(0xffffff, 1.1);
+            dirLight.position.set(4, 14, 8);
+            dirLight.castShadow = true;
+            dirLight.shadow.mapSize.width = 1024;
+            dirLight.shadow.mapSize.height = 1024;
+            dirLight.shadow.camera.near = 1;
+            dirLight.shadow.camera.far = 35;
+            const d = 12;
+            dirLight.shadow.camera.left = -d;
+            dirLight.shadow.camera.right = d;
+            dirLight.shadow.camera.top = d;
+            dirLight.shadow.camera.bottom = -d;
+            scene.add(dirLight);
+
+            // 球瓶區聚光燈 (青色與品紅霓虹氛圍)
+            const pinSpotCyan = new THREE.PointLight(0x22d3ee, 2.2, 18);
+            pinSpotCyan.position.set(-2.5, 4.5, HEAD_PIN_Z);
+            scene.add(pinSpotCyan);
+
+            const pinSpotPink = new THREE.PointLight(0xf472b6, 2.2, 18);
+            pinSpotPink.position.set(2.5, 4.5, HEAD_PIN_Z);
+            scene.add(pinSpotPink);
+
+            // 玩家站位區暖白補光
+            const playerLight = new THREE.PointLight(0x38bdf8, 1.2, 14);
+            playerLight.position.set(0, 3.5, 8.5);
+            scene.add(playerLight);
+        }
+
+        /**
+         * 生成高質感木紋與瞄準箭頭球道貼圖
+         */
+        function createLaneTexture() {
+            const canvas = document.createElement('canvas');
+            canvas.width = 512;
+            canvas.height = 2048;
+            const ctx = canvas.getContext('2d');
+
+            // 楓木底色
+            ctx.fillStyle = '#d99b52';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // 繪製 39 條標準木板條紋
+            const plankCount = 39;
+            const plankW = canvas.width / plankCount;
+            for (let i = 0; i < plankCount; i++) {
+                const shade = (i % 3 === 0) ? '#c9883e' : (i % 2 === 0) ? '#e0a55e' : '#d29147';
+                ctx.fillStyle = shade;
+                ctx.fillRect(i * plankW, 0, plankW - 1, canvas.height);
+            }
+
+            // 犯規線 (Foul Line)
+            ctx.fillStyle = '#ef4444';
+            ctx.fillRect(0, 1740, canvas.width, 14);
+
+            // 球道中央瞄準三角箭頭 (Arrows)
+            ctx.fillStyle = '#1e293b';
+            const arrowPositions = [-3, -2, -1, 0, 1, 2, 3];
+            arrowPositions.forEach(offset => {
+                const cx = canvas.width / 2 + offset * 48;
+                const cy = 1420 - Math.abs(offset) * 28;
+                ctx.beginPath();
+                ctx.moveTo(cx, cy - 26);
+                ctx.lineTo(cx - 12, cy + 12);
+                ctx.lineTo(cx + 12, cy + 12);
+                ctx.closePath();
+                ctx.fill();
+            });
+
+            // 遠端球瓶區裝飾線
+            ctx.fillStyle = 'rgba(34, 211, 238, 0.35)';
+            ctx.fillRect(0, 260, canvas.width, 8);
+
+            const tex = new THREE.CanvasTexture(canvas);
+            tex.anisotropy = 8;
+            return tex;
+        }
+
+        function buildBowlingAlley() {
+            // 1. 主球道表面
+            const laneGeo = new THREE.BoxGeometry(LANE_WIDTH, 0.3, LANE_LENGTH);
+            const laneMat = new THREE.MeshStandardMaterial({
+                map: createLaneTexture(),
+                roughness: 0.22,
+                metalness: 0.08
+            });
+            const laneMesh = new THREE.Mesh(laneGeo, laneMat);
+            laneMesh.position.set(0, -0.15, 0);
+            laneMesh.receiveShadow = true;
+            scene.add(laneMesh);
+
+            // 2. 左右球溝 (Gutters) 與發光霓虹護欄
+            const gutterMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.5 });
+            const neonRailMat = new THREE.MeshBasicMaterial({ color: 0x22d3ee });
+            const neonPinkMat = new THREE.MeshBasicMaterial({ color: 0xf472b6 });
+
+            [-1, 1].forEach(side => {
+                const xOffset = side * (LANE_WIDTH / 2 + GUTTER_WIDTH / 2);
+                // 球溝底槽
+                const gutter = new THREE.Mesh(
+                    new THREE.BoxGeometry(GUTTER_WIDTH, 0.22, LANE_LENGTH),
+                    gutterMat
+                );
+                gutter.position.set(xOffset, -0.19, 0);
+                gutter.receiveShadow = true;
+                scene.add(gutter);
+
+                // 外側霓虹光條護欄
+                const railX = side * (LANE_WIDTH / 2 + GUTTER_WIDTH + 0.08);
+                const rail = new THREE.Mesh(
+                    new THREE.BoxGeometry(0.14, 0.35, LANE_LENGTH),
+                    side === -1 ? neonRailMat : neonPinkMat
+                );
+                rail.position.set(railX, 0.05, 0);
+                scene.add(rail);
+            });
+
+            // 3. 鄰近裝飾球道 (讓 VR 左右轉頭時看到完整的保齡球館大廳)
+            [-5.2, 5.2].forEach(adjX => {
+                const adjLane = new THREE.Mesh(
+                    new THREE.BoxGeometry(LANE_WIDTH, 0.28, LANE_LENGTH),
+                    new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.4 })
+                );
+                adjLane.position.set(adjX, -0.16, 0);
+                scene.add(adjLane);
+            });
+
+            // 4. 球館大廳地板
+            const floor = new THREE.Mesh(
+                new THREE.PlaneGeometry(60, 60),
+                new THREE.MeshStandardMaterial({ color: 0x0b1120, roughness: 0.7 })
+            );
+            floor.rotation.x = -Math.PI / 2;
+            floor.position.y = -0.32;
+            scene.add(floor);
+
+            // 5. 終點全息霓虹門框 (Pin Deck Arch)
+            const archGroup = new THREE.Group();
+            const pillarGeo = new THREE.BoxGeometry(0.25, 3.6, 0.4);
+            const archMat = new THREE.MeshStandardMaterial({
+                color: 0x0f172a,
+                emissive: 0x0284c7,
+                emissiveIntensity: 0.6
+            });
+
+            const leftPillar = new THREE.Mesh(pillarGeo, archMat);
+            leftPillar.position.set(-1.65, 1.8, -9.8);
+            const rightPillar = new THREE.Mesh(pillarGeo, archMat);
+            rightPillar.position.set(1.65, 1.8, -9.8);
+            const topBeam = new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.35, 0.45), archMat);
+            topBeam.position.set(0, 3.6, -9.8);
+
+            // 發光燈管
+            const glowBar = new THREE.Mesh(
+                new THREE.BoxGeometry(3.3, 0.08, 0.48),
+                new THREE.MeshBasicMaterial({ color: 0x38bdf8 })
+            );
+            glowBar.position.set(0, 3.38, -9.8);
+
+            // 終點吸球軟墊背牆
+            const backWall = new THREE.Mesh(
+                new THREE.BoxGeometry(3.2, 3.2, 0.3),
+                new THREE.MeshStandardMaterial({ color: 0x090d16, roughness: 0.9 })
+            );
+            backWall.position.set(0, 1.6, -10.1);
+
+            archGroup.add(leftPillar, rightPillar, topBeam, glowBar, backWall);
+            scene.add(archGroup);
+
+            // 6. 建立全息懸浮計分看板 (位於球道上方，VR 抬頭可見)
+            createOverheadDisplay();
+        }
+
+        let overheadCanvas, overheadCtx, overheadTexture;
+        function createOverheadDisplay() {
+            overheadCanvas = document.createElement('canvas');
+            overheadCanvas.width = 1024;
+            overheadCanvas.height = 256;
+            overheadCtx = overheadCanvas.getContext('2d');
+            overheadTexture = new THREE.CanvasTexture(overheadCanvas);
+
+            const boardGeo = new THREE.PlaneGeometry(5.6, 1.4);
+            const boardMat = new THREE.MeshBasicMaterial({
+                map: overheadTexture,
+                transparent: true,
+                side: THREE.DoubleSide
+            });
+            const boardMesh = new THREE.Mesh(boardGeo, boardMat);
+            boardMesh.position.set(0, 4.8, -8.5);
+            boardMesh.rotation.x = 0.22;
+            scene.add(boardMesh);
+
+            updateOverheadDisplay('READY TO BOWL', 'VR PANORAMA ARENA');
+        }
+
+        function updateOverheadDisplay(mainText, subText) {
+            if (!overheadCtx) return;
+            const ctx = overheadCtx;
+            ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
+            ctx.fillRect(0, 0, 1024, 256);
+
+            ctx.strokeStyle = '#22d3ee';
+            ctx.lineWidth = 8;
+            ctx.strokeRect(8, 8, 1008, 240);
+
+            ctx.fillStyle = '#38bdf8';
+            ctx.font = '900 72px Orbitron, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillText(mainText, 512, 125);
+
+            ctx.fillStyle = '#f472b6';
+            ctx.font = 'bold 36px sans-serif';
+            ctx.fillText(subText, 512, 195);
+
+            overheadTexture.needsUpdate = true;
+        }
+
+        function createAimIndicator() {
+            aimArrowGroup = new THREE.Group();
+            const mat = new THREE.MeshBasicMaterial({
+                color: 0x34d399,
+                transparent: true,
+                opacity: 0.85
+            });
+
+            // 建立更清晰可辨識的延伸瞄準箭頭路徑
+            for (let i = 0; i < 8; i++) {
+                const scale = 1 - i * 0.05;
+                const cone = new THREE.Mesh(new THREE.ConeGeometry(0.065 * scale, 0.18 * scale, 8), mat);
+                cone.rotation.x = -Math.PI / 2;
+                cone.position.set(0, 0.025, -0.75 - i * 0.65);
+                aimArrowGroup.add(cone);
+            }
+            scene.add(aimArrowGroup);
+        }
+
+        // --- Cannon.js 物理世界初始化 ---
+        function initPhysics() {
+            world = new CANNON.World();
+            world.gravity.set(0, -9.82, 0);
+            world.broadphase = new CANNON.NaiveBroadphase();
+            world.solver.iterations = 12;
+
+            // 物理材質定義
+            const lanePhysMat = new CANNON.Material('lane');
+            const ballPhysMat = new CANNON.Material('ball');
+            const pinPhysMat = new CANNON.Material('pin');
+
+            // 球與球道：低摩擦高滑順度
+            world.addContactMaterial(new CANNON.ContactMaterial(lanePhysMat, ballPhysMat, {
+                friction: 0.04,
+                restitution: 0.15
+            }));
+
+            // 球瓶與球道：適度摩擦以產生連鎖擊倒效果
+            world.addContactMaterial(new CANNON.ContactMaterial(lanePhysMat, pinPhysMat, {
+                friction: 0.35,
+                restitution: 0.25
+            }));
+
+            // 球與球瓶：強勁彈性碰撞
+            world.addContactMaterial(new CANNON.ContactMaterial(ballPhysMat, pinPhysMat, {
+                friction: 0.15,
+                restitution: 0.65
+            }));
+
+            // 球瓶之間：連鎖碰撞
+            world.addContactMaterial(new CANNON.ContactMaterial(pinPhysMat, pinPhysMat, {
+                friction: 0.2,
+                restitution: 0.55
+            }));
+
+            // 主球道物理剛體
+            const laneShape = new CANNON.Box(new CANNON.Vec3(LANE_WIDTH / 2, 0.25, LANE_LENGTH / 2));
+            const laneBody = new CANNON.Body({ mass: 0, material: lanePhysMat });
+            laneBody.addShape(laneShape);
+            laneBody.position.set(0, -0.25, 0);
+            world.addBody(laneBody);
+
+            // 球溝底部與外側護欄 (防止球飛出宇宙，並實現洗溝效果)
+            const fullFloorShape = new CANNON.Box(new CANNON.Vec3(4.0, 0.25, LANE_LENGTH / 2 + 2));
+            const gutterFloorBody = new CANNON.Body({ mass: 0, material: lanePhysMat });
+            gutterFloorBody.addShape(fullFloorShape);
+            gutterFloorBody.position.set(0, -0.34, 0);
+            world.addBody(gutterFloorBody);
+
+            [-1, 1].forEach(side => {
+                const wallX = side * (LANE_WIDTH / 2 + GUTTER_WIDTH + 0.05);
+                const wallShape = new CANNON.Box(new CANNON.Vec3(0.1, 0.6, LANE_LENGTH / 2));
+                const wallBody = new CANNON.Body({ mass: 0 });
+                wallBody.addShape(wallShape);
+                wallBody.position.set(wallX, 0.2, 0);
+                world.addBody(wallBody);
+            });
+
+            // 終點擋板
+            const backWallBody = new CANNON.Body({ mass: 0 });
+            backWallBody.addShape(new CANNON.Box(new CANNON.Vec3(2.5, 2.0, 0.2)));
+            backWallBody.position.set(0, 1.0, -10.2);
+            world.addBody(backWallBody);
+
+            // 建立保齡球與 10 支球瓶
+            createBowlingBall(ballPhysMat);
+            createBowlingPins(pinPhysMat);
+        }
+
+        function createBowlingBall(material) {
+            // 視覺網格 (霓虹大理石紋路感)
+            const ballGeo = new THREE.SphereGeometry(BALL_RADIUS, 32, 32);
+            const ballMat = new THREE.MeshStandardMaterial({
+                color: 0x0284c7,
+                emissive: 0x0369a1,
+                emissiveIntensity: 0.35,
+                roughness: 0.12,
+                metalness: 0.6
+            });
+            ballMesh = new THREE.Mesh(ballGeo, ballMat);
+            ballMesh.castShadow = true;
+
+            // 加入三個指孔裝飾讓旋轉清晰可見
+            const holeMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+            const holeOffsets = [
+                [0, 0.18, 0.11],
+                [-0.045, 0.15, 0.14],
+                [0.045, 0.15, 0.14]
+            ];
+            holeOffsets.forEach(pos => {
+                const hole = new THREE.Mesh(new THREE.SphereGeometry(0.024, 12, 12), holeMat);
+                hole.position.set(...pos);
+                ballMesh.add(hole);
+            });
+
+            scene.add(ballMesh);
+
+            // 物理剛體 (標準保齡球約 6.5 kg)
+            const ballShape = new CANNON.Sphere(BALL_RADIUS);
+            ballBody = new CANNON.Body({
+                mass: 6.5,
+                material: material,
+                linearDamping: 0.04,
+                angularDamping: 0.08
+            });
+            ballBody.addShape(ballShape);
+            world.addBody(ballBody);
+
+            resetBallPosition();
+        }
+
+        /**
+         * 建立標準 10 支正三角形排列保齡球瓶
+         */
+        function createBowlingPins(material) {
+            // 建立球瓶的車削幾何體 (LatheGeometry) 呈現經典保齡球瓶曲線
+            const points = [
+                new THREE.Vector2(0.00, 0.00),
+                new THREE.Vector2(0.085, 0.00),
+                new THREE.Vector2(0.115, 0.16),
+                new THREE.Vector2(0.110, 0.30),
+                new THREE.Vector2(0.055, 0.48),
+                new THREE.Vector2(0.048, 0.56),
+                new THREE.Vector2(0.068, 0.65),
+                new THREE.Vector2(0.052, 0.71),
+                new THREE.Vector2(0.00, 0.72)
+            ];
+            const pinGeo = new THREE.LatheGeometry(points, 20);
+
+            // 白色瓶身 + 霓虹紅雙環貼圖
+            const pCanvas = document.createElement('canvas');
+            pCanvas.width = 128;
+            pCanvas.height = 256;
+            const pCtx = pCanvas.getContext('2d');
+            pCtx.fillStyle = '#f8fafc';
+            pCtx.fillRect(0, 0, 128, 256);
+            pCtx.fillStyle = '#f43f5e';
+            pCtx.fillRect(0, 62, 128, 14);
+            pCtx.fillRect(0, 86, 128, 14);
+
+            const pinTex = new THREE.CanvasTexture(pCanvas);
+            const pinMat = new THREE.MeshStandardMaterial({
+                map: pinTex,
+                roughness: 0.25,
+                metalness: 0.1
+            });
+
+            // 4 排三角形座標計算
+            const rowSpacingZ = 0.36;
+            const colSpacingX = 0.38;
+            let pinIndex = 0;
+
+            for (let row = 0; row < 4; row++) {
+                const countInRow = row + 1;
+                const z = HEAD_PIN_Z - row * rowSpacingZ;
+                const startX = -((countInRow - 1) * colSpacingX) / 2;
+
+                for (let col = 0; col < countInRow; col++) {
+                    const x = startX + col * colSpacingX;
+                    const initPos = new THREE.Vector3(x, 0, z);
+
+                    const mesh = new THREE.Mesh(pinGeo, pinMat);
+                    mesh.castShadow = true;
+                    mesh.receiveShadow = true;
+                    mesh.position.copy(initPos);
+                    scene.add(mesh);
+
+                    // 物理圓柱剛體 (重心略微偏低增加真實平衡感)
+                    const pinShape = new CANNON.Cylinder(PIN_RADIUS * 0.85, PIN_RADIUS, PIN_HEIGHT, 12);
+                    // Cannon.js Cylinder 預設沿 Z 軸，需旋轉至 Y 軸垂直
+                    const q = new CANNON.Quaternion();
+                    q.setFromAxisAngle(new CANNON.Vec3(1, 0, 0), -Math.PI / 2);
+
+                    const body = new CANNON.Body({
+                        mass: 1.5,
+                        material: material,
+                        linearDamping: 0.12,
+                        angularDamping: 0.18
+                    });
+                    body.addShape(pinShape, new CANNON.Vec3(0, PIN_HEIGHT / 2, 0), q);
+                    body.position.set(initPos.x, 0.005, initPos.z);
+
+                    // 碰撞音效與星星噴發監聽
+                    let lastStarTime = 0;
+                    body.addEventListener('collide', (e) => {
+                        const relVel = e.contact.getImpactVelocityAlongNormal();
+                        if (Math.abs(relVel) > 1.8) {
+                            playPinHitSound(Math.abs(relVel) / 4);
+                            const now = performance.now();
+                            if (now - lastStarTime > 180) {
+                                lastStarTime = now;
+                                spawnStarBurst(body.position, Math.min(14, Math.ceil(Math.abs(relVel) * 2)));
+                            }
+                        }
+                    });
+
+                    world.addBody(body);
+
+                    pins.push({
+                        id: pinIndex++,
+                        mesh,
+                        body,
+                        initPos,
+                        isDown: false
+                    });
+                }
+            }
+        }
+
+        // --- 遊戲流程與投球控制 ---
+        function resetBallPosition() {
+            gameState.ballThrown = false;
+            gameState.isCharging = false;
+            gameState.power = 0;
+            gameState.throwTimer = 0;
+            gameState.settleTimer = 0;
+            cameraState.followBall = false;
+
+            ballBody.velocity.set(0, 0, 0);
+            ballBody.angularVelocity.set(0, 0, 0);
+            ballBody.position.set(gameState.ballX, BALL_RADIUS + 0.01, 6.8);
+            ballBody.quaternion.set(0, 0, 0, 1);
+
+            updatePowerUI(0);
+            if (aimArrowGroup) {
+                aimArrowGroup.visible = true;
+                aimArrowGroup.position.set(gameState.ballX, 0, 6.8);
+                aimArrowGroup.rotation.y = -gameState.aimAngle;
+            }
+        }
+
+        function resetAllPins() {
+            pins.forEach(pin => {
+                pin.isDown = false;
+                pin.mesh.visible = true;
+                pin.body.wakeUp();
+                pin.body.velocity.set(0, 0, 0);
+                pin.body.angularVelocity.set(0, 0, 0);
+                pin.body.position.set(pin.initPos.x, 0.005, pin.initPos.z);
+                pin.body.quaternion.set(0, 0, 0, 1);
+                // 啟用碰撞反應
+                pin.body.collisionResponse = true;
+            });
+        }
+
+        function clearKnockedDownPins() {
+            pins.forEach(pin => {
+                if (pin.isDown) {
+                    pin.mesh.visible = false;
+                    pin.body.collisionResponse = false;
+                    pin.body.velocity.set(0, 0, 0);
+                    pin.body.angularVelocity.set(0, 0, 0);
+                    pin.body.position.set(pin.initPos.x, -5, pin.initPos.z);
+                }
+            });
+        }
+
+        function executeThrow() {
+            if (gameState.ballThrown) return;
+            initAudio();
+
+            const powerRatio = Math.max(0.28, gameState.power / 100);
+            const speed = 11.5 + powerRatio * 11.5; // 投球初速 (11.5 ~ 23 m/s)
+
+            // 依照玩家調整的瞄準箭頭角度發射保齡球
+            const launchAngle = gameState.aimAngle;
+            const speedZ = -Math.cos(launchAngle) * speed;
+            const speedX = Math.sin(launchAngle) * speed;
+
+            gameState.ballThrown = true;
+            gameState.isCharging = false;
+            gameState.throwTimer = 0;
+            gameState.settleTimer = 0;
+            cameraState.followBall = true;
+
+            if (aimArrowGroup) aimArrowGroup.visible = false;
+
+            ballBody.wakeUp();
+            ballBody.velocity.set(speedX, 0, speedZ);
+            // 施加微幅上旋與側旋 (Hook 曲球物理感)
+            ballBody.angularVelocity.set(speedZ * 1.8, 0, -speedX * 1.5);
+
+            if (gameState.soundReady && noiseRoll) {
+                try { noiseRoll.triggerAttackRelease('1.2n'); } catch (e) {}
+            }
+        }
+
+        /**
+         * 檢查哪些球瓶已經倒下 (傾斜角度超過 38 度或掉落至球溝/後方)
+         */
+        function evaluateKnockedPins() {
+            let newlyDownCount = 0;
+            const upVec = new THREE.Vector3(0, 1, 0);
+
+            pins.forEach(pin => {
+                if (pin.isDown) return;
+
+                const pinQuat = new THREE.Quaternion(
+                    pin.body.quaternion.x,
+                    pin.body.quaternion.y,
+                    pin.body.quaternion.z,
+                    pin.body.quaternion.w
+                );
+                const currentUp = new THREE.Vector3(0, 1, 0).applyQuaternion(pinQuat);
+                const angle = currentUp.angleTo(upVec);
+
+                if (angle > 0.65 || pin.body.position.y < -0.15 || pin.body.position.z < -9.4) {
+                    pin.isDown = true;
+                    newlyDownCount++;
+                    // 結算確認倒下的球瓶再補噴一波慶祝星星
+                    spawnStarBurst(pin.body.position, 8);
+                }
+            });
+
+            return newlyDownCount;
+        }
+
+        // --- 計分板與 5 局制規則邏輯 ---
+        function initScoreboard() {
+            gameState.frames = [];
+            for (let i = 0; i < gameState.totalFrames; i++) {
+                gameState.frames.push({
+                    rolls: [],
+                    symbols: ['', ''],
+                    cumulativeScore: null
+                });
+            }
+            gameState.currentFrame = 1;
+            gameState.rollInFrame = 1;
+            renderScoreboardUI();
+        }
+
+        function handleRollResult(knockedCount) {
+            const fIdx = gameState.currentFrame - 1;
+            const frame = gameState.frames[fIdx];
+            frame.rolls.push(knockedCount);
+
+            if (gameState.rollInFrame === 1) {
+                if (knockedCount === 10) {
+                    // STRIKE 全倒！
+                    frame.symbols[0] = 'X';
+                    frame.symbols[1] = '';
+                    showEventBanner('STRIKE!', '全倒！完美一擊！');
+                    updateOverheadDisplay('STRIKE!!', `FRAME ${gameState.currentFrame} - 10 PINS`);
+                    playCelebrationSound('STRIKE');
+                    calculateScores();
+                    advanceToNextFrame();
+                } else {
+                    // 第一球未全倒，準備第二球補中
+                    frame.symbols[0] = knockedCount === 0 ? '-' : String(knockedCount);
+                    if (knockedCount === 0) {
+                        showEventBanner('GUTTER!', '洗溝了！再接再厲！');
+                    } else {
+                        showEventBanner(`${knockedCount} PINS`, `擊倒 ${knockedCount} 瓶，準備補中！`);
+                    }
+                    updateOverheadDisplay(`${knockedCount} PINS`, `SECOND ROLL - SPARE CHANCE`);
+                    gameState.rollInFrame = 2;
+                    clearKnockedDownPins();
+                    resetBallPosition();
+                    renderScoreboardUI();
+                }
+            } else {
+                // 第二球結束
+                const firstRoll = frame.rolls[0];
+                if (firstRoll + knockedCount === 10) {
+                    frame.symbols[1] = '/';
+                    showEventBanner('SPARE!', '漂亮補中！');
+                    updateOverheadDisplay('SPARE!', `FRAME ${gameState.currentFrame} CLEARED`);
+                    playCelebrationSound('SPARE');
+                } else {
+                    frame.symbols[1] = knockedCount === 0 ? '-' : String(knockedCount);
+                    const totalInFrame = firstRoll + knockedCount;
+                    showEventBanner(`${totalInFrame} 分`, `本局共擊倒 ${totalInFrame} 瓶`);
+                    updateOverheadDisplay(`${totalInFrame} PINS`, `FRAME ${gameState.currentFrame} COMPLETE`);
+                }
+                calculateScores();
+                advanceToNextFrame();
+            }
+        }
+
+        function calculateScores() {
+            // 收集所有投球序列以計算 Strike / Spare 獎勵加分
+            const allRolls = [];
+            gameState.frames.forEach(f => f.rolls.forEach(r => allRolls.push(r)));
+
+            let rollPointer = 0;
+            let runningTotal = 0;
+
+            for (let i = 0; i < gameState.totalFrames; i++) {
+                const f = gameState.frames[i];
+                if (f.rolls.length === 0) break;
+
+                if (f.rolls[0] === 10) {
+                    // Strike: 10 + 接下來兩球分數 (若尚未投出則先加現有分數)
+                    const bonus1 = allRolls[rollPointer + 1] || 0;
+                    const bonus2 = allRolls[rollPointer + 2] || 0;
+                    runningTotal += 10 + bonus1 + bonus2;
+                    f.cumulativeScore = runningTotal;
+                    rollPointer += 1;
+                } else if (f.rolls.length === 2) {
+                    const frameSum = f.rolls[0] + f.rolls[1];
+                    if (frameSum === 10) {
+                        // Spare: 10 + 下一球分數
+                        const bonus1 = allRolls[rollPointer + 2] || 0;
+                        runningTotal += 10 + bonus1;
+                    } else {
+                        runningTotal += frameSum;
+                    }
+                    f.cumulativeScore = runningTotal;
+                    rollPointer += 2;
+                } else {
+                    // 該局僅投完第一球，暫時顯示目前累積
+                    f.cumulativeScore = runningTotal + f.rolls[0];
+                    rollPointer += 1;
+                }
+            }
+
+            document.getElementById('total-score').textContent = runningTotal;
+        }
+
+        function advanceToNextFrame() {
+            renderScoreboardUI();
+            if (gameState.currentFrame >= gameState.totalFrames) {
+                // 遊戲結束
+                setTimeout(() => {
+                    const finalScore = document.getElementById('total-score').textContent;
+                    document.getElementById('final-score-display').textContent = finalScore;
+                    const numScore = parseInt(finalScore, 10);
+                    let rank = '保齡球見習生';
+                    if (numScore >= 110) rank = '👑 霓虹 VR 保齡球傳奇大師';
+                    else if (numScore >= 75) rank = '🔥 職業級神射手';
+                    else if (numScore >= 45) rank = '⚡ 精準控球好手';
+                    document.getElementById('final-rank-text').textContent = rank;
+                    document.getElementById('gameover-modal').classList.remove('hidden');
+                }, 1300);
+                return;
+            }
+
+            gameState.currentFrame++;
+            gameState.rollInFrame = 1;
+            resetAllPins();
+            resetBallPosition();
+            renderScoreboardUI();
+        }
+
+        function renderScoreboardUI() {
+            const strip = document.getElementById('scoreboard-strip');
+            strip.innerHTML = '';
+
+            gameState.frames.forEach((f, idx) => {
+                const isCurrent = (idx + 1) === gameState.currentFrame;
+                const cell = document.createElement('div');
+                cell.className = `glass-panel rounded-xl overflow-hidden text-center transition ${isCurrent ? 'border-cyan-400 ring-2 ring-cyan-400/40' : 'opacity-85'}`;
+                cell.innerHTML = `
+                    <div class="sb-head text-[10px] font-bold py-0.5 ${isCurrent ? 'bg-cyan-500/30 text-cyan-200' : 'bg-slate-800/80 text-slate-400'}">
+                        第 ${idx + 1} 局
+                    </div>
+                    <div class="grid grid-cols-2 border-b border-slate-700/70 text-xs font-orbitron font-bold h-6 items-center">
+                        <span class="border-r border-slate-700/70 text-slate-200">${f.symbols[0] || ''}</span>
+                        <span class="text-pink-300">${f.symbols[1] || ''}</span>
+                    </div>
+                    <div class="py-1 text-sm font-black font-orbitron text-cyan-300 h-7">
+                        ${f.cumulativeScore !== null ? f.cumulativeScore : '-'}
+                    </div>
+                `;
+                strip.appendChild(cell);
+            });
+
+            document.getElementById('frame-badge').textContent = `第 ${gameState.currentFrame} / ${gameState.totalFrames} 局`;
+            document.getElementById('ball-status-text').textContent =
+                gameState.ballThrown ? '保齡球滾動中...' : `準備投球 (第 ${gameState.rollInFrame} 球)`;
+        }
+
+        function showEventBanner(title, subtitle) {
+            const banner = document.getElementById('event-banner');
+            document.getElementById('event-title').textContent = title;
+            document.getElementById('event-subtitle').textContent = subtitle;
+
+            banner.classList.remove('hidden', 'animate-banner');
+            void banner.offsetWidth; // 觸發重繪以重新播放動畫
+            banner.classList.add('animate-banner');
+        }
+
+        function updatePowerUI(val) {
+            const pct = Math.round(val);
+            document.getElementById('power-bar').style.width = `${pct}%`;
+            document.getElementById('power-val').textContent = `${pct}%`;
+        }
+
+        function setBallLateralPosition(x) {
+            if (gameState.ballThrown) return;
+            gameState.ballX = THREE.MathUtils.clamp(x, -0.85, 0.85);
+            ballBody.position.x = gameState.ballX;
+            if (aimArrowGroup) aimArrowGroup.position.x = gameState.ballX;
+            document.getElementById('pos-slider').value = gameState.ballX;
+            document.getElementById('pos-val').textContent = gameState.ballX.toFixed(1);
+        }
+
+        function setAimArrowAngle(rad) {
+            if (gameState.ballThrown) return;
+            gameState.aimAngle = THREE.MathUtils.clamp(rad, -0.28, 0.28);
+            if (aimArrowGroup) {
+                aimArrowGroup.rotation.y = -gameState.aimAngle;
+            }
+            document.getElementById('aim-slider').value = gameState.aimAngle;
+            const deg = Math.round(THREE.MathUtils.radToDeg(gameState.aimAngle));
+            document.getElementById('aim-val').textContent = `${deg > 0 ? '+' : ''}${deg}°`;
+        }
+
+        // --- VR 全景視角與互動事件綁定 ---
+        function bindEvents() {
+            const container = document.getElementById('canvas-container');
+
+            // 1. 滑鼠與觸控 360° 全景轉頭控制
+            const onPointerDown = (x, y) => {
+                cameraState.isDragging = true;
+                cameraState.prevX = x;
+                cameraState.prevY = y;
+            };
+
+            const onPointerMove = (x, y) => {
+                if (!cameraState.isDragging) return;
+                const dx = x - cameraState.prevX;
+                const dy = y - cameraState.prevY;
+                cameraState.prevX = x;
+                cameraState.prevY = y;
+
+                // 360° 自由水平環顧 (Yaw) 與上下環顧 (Pitch)
+                cameraState.targetYaw -= dx * 0.0045;
+                cameraState.targetPitch = THREE.MathUtils.clamp(
+                    cameraState.targetPitch - dy * 0.004,
+                    -Math.PI / 2.2,
+                    Math.PI / 2.2
+                );
+            };
+
+            const onPointerUp = () => {
+                cameraState.isDragging = false;
+            };
+
+            container.addEventListener('mousedown', e => onPointerDown(e.clientX, e.clientY));
+            window.addEventListener('mousemove', e => onPointerMove(e.clientX, e.clientY));
+            window.addEventListener('mouseup', onPointerUp);
+
+            container.addEventListener('touchstart', e => {
+                if (e.touches.length === 1) {
+                    onPointerDown(e.touches[0].clientX, e.touches[0].clientY);
+                }
+            }, { passive: true });
+
+            container.addEventListener('touchmove', e => {
+                if (e.touches.length === 1) {
+                    onPointerMove(e.touches[0].clientX, e.touches[0].clientY);
+                }
+            }, { passive: true });
+
+            container.addEventListener('touchend', onPointerUp);
+
+            // 2. 投球蓄力按鈕 (支援滑鼠與觸控長按蓄力、放開投出)
+            const btnThrow = document.getElementById('btn-throw');
+            const startCharge = (e) => {
+                e.preventDefault();
+                if (gameState.ballThrown) return;
+                initAudio();
+                gameState.isCharging = true;
+                gameState.power = 15;
+                gameState.chargeDir = 1;
+            };
+            const releaseCharge = (e) => {
+                e.preventDefault();
+                if (gameState.isCharging && !gameState.ballThrown) {
+                    executeThrow();
+                }
+            };
+
+            btnThrow.addEventListener('mousedown', startCharge);
+            btnThrow.addEventListener('mouseup', releaseCharge);
+            btnThrow.addEventListener('mouseleave', () => {
+                if (gameState.isCharging) executeThrow();
+            });
+            btnThrow.addEventListener('touchstart', startCharge, { passive: false });
+            btnThrow.addEventListener('touchend', releaseCharge, { passive: false });
+
+            // 鍵盤空白鍵與方向鍵支援
+            window.addEventListener('keydown', e => {
+                if (e.code === 'Space' && !e.repeat && !gameState.ballThrown) {
+                    initAudio();
+                    gameState.isCharging = true;
+                } else if (e.code === 'ArrowLeft' || e.code === 'KeyA') {
+                    setBallLateralPosition(gameState.ballX - 0.12);
+                } else if (e.code === 'ArrowRight' || e.code === 'KeyD') {
+                    setBallLateralPosition(gameState.ballX + 0.12);
+                } else if (e.code === 'KeyQ') {
+                    setAimArrowAngle(gameState.aimAngle - 0.03);
+                } else if (e.code === 'KeyE') {
+                    setAimArrowAngle(gameState.aimAngle + 0.03);
+                }
+            });
+            window.addEventListener('keyup', e => {
+                if (e.code === 'Space' && gameState.isCharging) {
+                    executeThrow();
+                }
+            });
+
+            // 3. 站位滑桿、瞄準箭頭滑桿與左右微調按鈕
+            document.getElementById('pos-slider').addEventListener('input', e => {
+                setBallLateralPosition(parseFloat(e.target.value));
+            });
+            document.getElementById('btn-move-left').addEventListener('click', () => {
+                setBallLateralPosition(gameState.ballX - 0.14);
+            });
+            document.getElementById('btn-move-right').addEventListener('click', () => {
+                setBallLateralPosition(gameState.ballX + 0.14);
+            });
+
+            document.getElementById('aim-slider').addEventListener('input', e => {
+                setAimArrowAngle(parseFloat(e.target.value));
+            });
+            document.getElementById('btn-aim-left').addEventListener('click', () => {
+                setAimArrowAngle(gameState.aimAngle - 0.035);
+            });
+            document.getElementById('btn-aim-right').addEventListener('click', () => {
+                setAimArrowAngle(gameState.aimAngle + 0.035);
+            });
+
+            // 4. VR 雙眼立體分屏切換按鈕
+            const btnStereo = document.getElementById('btn-stereo-vr');
+            btnStereo.addEventListener('click', async () => {
+                // 若裝置有連線 VR 頭顯且支援 WebXR，優先嘗試進入沉浸式 VR
+                if (navigator.xr) {
+                    try {
+                        const supported = await navigator.xr.isSessionSupported('immersive-vr');
+                        if (supported) {
+                            const session = await navigator.xr.requestSession('immersive-vr');
+                            renderer.xr.setSession(session);
+                            return;
+                        }
+                    } catch (err) {
+                        console.log('切換至螢幕雙眼立體分屏 VR 模式');
+                    }
+                }
+
+                // 切換雙眼立體分屏 VR 模式 (Cardboard / 手機 VR 眼鏡通用)
+                cameraState.stereoVR = !cameraState.stereoVR;
+                btnStereo.classList.toggle('btn-vr-active', cameraState.stereoVR);
+                document.getElementById('vr-label').textContent = cameraState.stereoVR ? '退出雙眼 VR' : 'VR 雙眼視角';
+                document.getElementById('vr-reticle').classList.toggle('hidden', !cameraState.stereoVR);
+
+                if (cameraState.stereoVR) {
+                    showEventBanner('VR STEREO ON', '已開啟雙眼立體全景分屏視角');
+                }
+            });
+
+            // 5. 手機陀螺儀 360° 體感轉頭按鈕
+            const btnGyro = document.getElementById('btn-gyro');
+            btnGyro.addEventListener('click', async () => {
+                if (cameraState.gyroEnabled) {
+                    cameraState.gyroEnabled = false;
+                    btnGyro.classList.remove('btn-vr-active');
+                    document.getElementById('gyro-label').textContent = '體感視角';
+                    return;
+                }
+
+                // iOS 13+ 需要請求陀螺儀權限
+                if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+                    try {
+                        const res = await DeviceOrientationEvent.requestPermission();
+                        if (res !== 'granted') {
+                            showEventBanner('權限未開啟', '請允許動作與方向感測器以使用 VR 體感');
+                            return;
+                        }
+                    } catch (err) {
+                        console.warn(err);
+                    }
+                }
+
+                cameraState.gyroEnabled = true;
+                cameraState.gyroBaseAlpha = null;
+                btnGyro.classList.add('btn-vr-active');
+                document.getElementById('gyro-label').textContent = '體感開啟中';
+                showEventBanner('GYRO VR ON', '轉動手機即可 360° 環顧 VR 球館');
+            });
+
+            window.addEventListener('deviceorientation', e => {
+                if (!cameraState.gyroEnabled || e.alpha === null || e.beta === null) return;
+                if (cameraState.gyroBaseAlpha === null) {
+                    cameraState.gyroBaseAlpha = e.alpha;
+                }
+                const deltaYaw = THREE.MathUtils.degToRad(e.alpha - cameraState.gyroBaseAlpha);
+                const pitchRad = THREE.MathUtils.clamp(
+                    THREE.MathUtils.degToRad(e.beta - 65),
+                    -Math.PI / 2.3,
+                    Math.PI / 2.3
+                );
+                cameraState.targetYaw = deltaYaw;
+                cameraState.targetPitch = pitchRad;
+            });
+
+            // 6. 回正視角與重新開局按鈕
+            document.getElementById('btn-reset-view').addEventListener('click', () => {
+                cameraState.targetYaw = 0;
+                cameraState.targetPitch = -0.06;
+                cameraState.gyroBaseAlpha = null;
+            });
+
+            const restartFullGame = () => {
+                document.getElementById('gameover-modal').classList.add('hidden');
+                document.getElementById('total-score').textContent = '0';
+                initScoreboard();
+                resetAllPins();
+                resetBallPosition();
+                updateOverheadDisplay('NEW GAME', 'VR PANORAMA ARENA');
+            };
+
+            document.getElementById('btn-new-game').addEventListener('click', restartFullGame);
+            document.getElementById('btn-modal-restart').addEventListener('click', restartFullGame);
+
+            // 視窗大小 / 旋轉螢幕 / 手機網址列伸縮 → 重新適配畫布
+            window.addEventListener('resize', applyResponsiveLayout);
+            window.addEventListener('orientationchange', () => setTimeout(applyResponsiveLayout, 250));
+            if (window.visualViewport) {
+                window.visualViewport.addEventListener('resize', applyResponsiveLayout);
+            }
+        }
+
+        /**
+         * RWD：依螢幕長寬比調整 3D 攝影機視角 (FOV) 與渲染解析度。
+         * 直向手機畫面很窄，會自動拉大垂直 FOV，確保球道與球瓶不被裁切。
+         */
+        function applyResponsiveLayout() {
+            if (!renderer || !camera) return;
+            if (renderer.xr && renderer.xr.isPresenting) return;
+
+            const w = window.innerWidth;
+            const h = window.innerHeight;
+            const aspect = (cameraState.stereoVR ? w / 2 : w) / h;
+
+            let fov = 80;
+            if (aspect < 1.2) {
+                const minHFov = THREE.MathUtils.degToRad(74);          // 想保留的最小水平視角
+                const needV = THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(minHFov / 2) / aspect));
+                fov = THREE.MathUtils.clamp(needV, 80, 100);
+            }
+            camera.fov = fov;
+            camera.aspect = aspect;
+            camera.updateProjectionMatrix();
+
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, w < 768 ? 1.75 : 2));
+            renderer.setSize(w, h);
+        }
+
+        // --- 主動畫與物理更新迴圈 ---
+        const clock = new THREE.Clock();
+
+        function renderStereoOrNormal() {
+            const w = window.innerWidth;
+            const h = window.innerHeight;
+
+            if (!cameraState.stereoVR) {
+                renderer.setScissorTest(false);
+                renderer.setViewport(0, 0, w, h);
+                camera.aspect = w / h;
+                camera.updateProjectionMatrix();
+                renderer.render(scene, camera);
+            } else {
+                // 雙眼立體分屏渲染 (模擬人眼瞳距 IPD = 0.064m)
+                const halfW = w / 2;
+                const ipdOffset = 0.032;
+                const basePos = camera.position.clone();
+                const rightVec = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion);
+
+                renderer.setScissorTest(true);
+                camera.aspect = halfW / h;
+                camera.updateProjectionMatrix();
+
+                // 左眼視角
+                renderer.setViewport(0, 0, halfW, h);
+                renderer.setScissor(0, 0, halfW, h);
+                camera.position.copy(basePos).addScaledVector(rightVec, -ipdOffset);
+                renderer.render(scene, camera);
+
+                // 右眼視角
+                renderer.setViewport(halfW, 0, halfW, h);
+                renderer.setScissor(halfW, 0, halfW, h);
+                camera.position.copy(basePos).addScaledVector(rightVec, ipdOffset);
+                renderer.render(scene, camera);
+
+                // 還原基準位置
+                camera.position.copy(basePos);
+            }
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+
+            const dt = Math.min(clock.getDelta(), 0.05);
+
+            // 1. 蓄力條動態更新
+            if (gameState.isCharging && !gameState.ballThrown) {
+                gameState.power += gameState.chargeDir * dt * 115;
+                if (gameState.power >= 100) {
+                    gameState.power = 100;
+                    gameState.chargeDir = -1;
+                } else if (gameState.power <= 12) {
+                    gameState.power = 12;
+                    gameState.chargeDir = 1;
+                }
+                updatePowerUI(gameState.power);
+            }
+
+            // 2. 更新物理世界步進
+            world.step(1 / 60, dt, 3);
+
+            // 3. 同步保齡球與 10 支球瓶的 3D 網格位置與旋轉
+            ballMesh.position.copy(ballBody.position);
+            ballMesh.quaternion.copy(ballBody.quaternion);
+
+            pins.forEach(pin => {
+                if (pin.mesh.visible) {
+                    pin.mesh.position.copy(pin.body.position);
+                    pin.mesh.quaternion.copy(pin.body.quaternion);
+                }
+            });
+
+            // 4. 全景環境光環微幅旋轉 & 撞擊星星粒子動態更新
+            neonRings.forEach((ring, idx) => {
+                ring.rotation.z += dt * (0.08 + idx * 0.03);
+            });
+
+            for (let i = starParticles.length - 1; i >= 0; i--) {
+                const p = starParticles[i];
+                p.life -= p.decay * dt;
+                if (p.life <= 0) {
+                    scene.remove(p.mesh);
+                    p.mesh.material.dispose();
+                    starParticles.splice(i, 1);
+                    continue;
+                }
+                p.vel.y -= 7.5 * dt; // 星星受重力下墜
+                p.mesh.position.addScaledVector(p.vel, dt);
+                p.mesh.rotation.x += p.rotSpeed.x * dt;
+                p.mesh.rotation.y += p.rotSpeed.y * dt;
+                p.mesh.rotation.z += p.rotSpeed.z * dt;
+                p.mesh.material.opacity = Math.max(0, p.life);
+                const shrink = Math.max(0.1, p.life);
+                p.mesh.scale.setScalar(shrink);
+            }
+
+            // 5. 平滑更新 VR 全景攝影機視角與跟隨動態
+            cameraState.yaw += (cameraState.targetYaw - cameraState.yaw) * 0.14;
+            cameraState.pitch += (cameraState.targetPitch - cameraState.pitch) * 0.14;
+
+            if (!renderer.xr.isPresenting) {
+                camera.rotation.y = cameraState.yaw;
+                camera.rotation.x = cameraState.pitch;
+
+                // 投球後攝影機平順往前推進一小段，增強臨場感但不強行鎖死轉頭
+                const targetZ = cameraState.followBall
+                    ? THREE.MathUtils.clamp(ballBody.position.z + 5.8, 1.5, cameraState.basePos.z)
+                    : cameraState.basePos.z;
+                camera.position.z += (targetZ - camera.position.z) * 0.06;
+                camera.position.x += (gameState.ballX * 0.35 - camera.position.x) * 0.08;
+            }
+
+            // 6. 投球後的結算計時判定
+            if (gameState.ballThrown) {
+                gameState.throwTimer += dt;
+                const ballSpeed = ballBody.velocity.length();
+                const reachedEnd = ballBody.position.z < -8.8;
+
+                if (reachedEnd || ballSpeed < 0.35 || gameState.throwTimer > 4.2) {
+                    gameState.settleTimer += dt;
+                    // 等待球瓶倒下穩定約 1.4 秒後計算本球成績
+                    if (gameState.settleTimer >= 1.4) {
+                        const knocked = evaluateKnockedPins();
+                        gameState.ballThrown = false;
+                        handleRollResult(knocked);
+                    }
+                }
+            }
+
+            renderStereoOrNormal();
+        }
+
+        // --- 視窗載入後啟動 ---
+        window.onload = function () {
+            initThreeScene();
+            initPhysics();
+            initScoreboard();
+            bindEvents();
+            applyResponsiveLayout();
+            animate();
+        };
+    </script>
+
+    <script>
+        /**
+         * PWA：Service Worker 註冊、安裝按鈕、離線 / 更新提示
+         */
+        (function () {
+            const $ = (id) => document.getElementById(id);
+            const btnInstall = $('btn-install');
+            const toast = $('pwa-toast');
+            const toastMsg = $('pwa-toast-msg');
+            const toastAction = $('pwa-toast-action');
+            let toastTimer = null;
+            let toastActionFn = null;
+
+            function showToast(msg, actionLabel, actionFn, autoHideMs) {
+                clearTimeout(toastTimer);
+                toastMsg.textContent = msg;
+                toastActionFn = actionFn || null;
+                if (actionLabel) {
+                    toastAction.textContent = actionLabel;
+                    toastAction.classList.remove('hidden');
+                } else {
+                    toastAction.classList.add('hidden');
+                }
+                toast.classList.remove('hidden');
+                toast.classList.add('flex');
+                if (autoHideMs) toastTimer = setTimeout(hideToast, autoHideMs);
+            }
+            function hideToast() {
+                toast.classList.add('hidden');
+                toast.classList.remove('flex');
+            }
+            toastAction.addEventListener('click', () => { if (toastActionFn) toastActionFn(); hideToast(); });
+            $('pwa-toast-close').addEventListener('click', hideToast);
+
+            const isStandalone = () =>
+                window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+            const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent) ||
+                (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+            // --- 安裝 App ---
+            let deferredPrompt = null;
+            window.addEventListener('beforeinstallprompt', (e) => {
+                e.preventDefault();
+                deferredPrompt = e;
+                if (!isStandalone()) btnInstall.classList.remove('hidden');
+            });
+            window.addEventListener('appinstalled', () => {
+                deferredPrompt = null;
+                btnInstall.classList.add('hidden');
+                showToast('已安裝！之後可從主畫面開啟，並支援離線遊玩', null, null, 4000);
+            });
+            btnInstall.addEventListener('click', async () => {
+                if (deferredPrompt) {
+                    deferredPrompt.prompt();
+                    await deferredPrompt.userChoice.catch(() => {});
+                    deferredPrompt = null;
+                    btnInstall.classList.add('hidden');
+                } else if (isIOS) {
+                    showToast('請點 Safari 底部「分享」按鈕 → 「加入主畫面」', null, null, 8000);
+                }
+            });
+            // iOS Safari 沒有 beforeinstallprompt，直接顯示教學按鈕
+            if (isIOS && !isStandalone()) btnInstall.classList.remove('hidden');
+
+            // --- 網路狀態 ---
+            window.addEventListener('offline', () => showToast('目前離線，遊戲仍可正常遊玩', null, null, 3500));
+            window.addEventListener('online', () => showToast('網路已恢復', null, null, 2000));
+
+            // --- Service Worker ---
+            if (!('serviceWorker' in navigator)) return;
+            const secure = location.protocol === 'https:' ||
+                ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
+            if (!secure) {
+                console.info('[PWA] 需要 HTTPS 或 localhost 才能啟用 Service Worker');
+                return;
+            }
+
+            let refreshing = false;
+            navigator.serviceWorker.addEventListener('controllerchange', () => {
+                if (refreshing) return;
+                refreshing = true;
+                location.reload();
+            });
+
+            window.addEventListener('load', async () => {
+                try {
+                    const reg = await navigator.serviceWorker.register('./sw.js');
+
+                    const promptUpdate = (worker) => {
+                        showToast('有新版本可用', '立即更新', () => worker.postMessage({ type: 'SKIP_WAITING' }));
+                    };
+                    if (reg.waiting && navigator.serviceWorker.controller) promptUpdate(reg.waiting);
+
+                    reg.addEventListener('updatefound', () => {
+                        const nw = reg.installing;
+                        if (!nw) return;
+                        nw.addEventListener('statechange', () => {
+                            if (nw.state === 'installed' && navigator.serviceWorker.controller) promptUpdate(nw);
+                        });
+                    });
+
+                    // 回到前景時檢查更新
+                    document.addEventListener('visibilitychange', () => {
+                        if (document.visibilityState === 'visible') reg.update().catch(() => {});
+                    });
+                } catch (err) {
+                    console.warn('[PWA] Service Worker 註冊失敗:', err);
+                }
+            });
+        })();
+    </script>
+</body>
+</html>
